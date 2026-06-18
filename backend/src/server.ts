@@ -627,7 +627,7 @@ app.get("/api/stats/by-hazard-type", async (req, res) => {
 app.get("/api/stats/response-time", async (req, res) => {
   try {
     const rows = await all<any>(`
-      SELECT area, hazard_type,
+      SELECT id, area, hazard_type,
         created_at,
         assigned_at,
         closed_at,

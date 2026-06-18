@@ -47,7 +47,7 @@ function IncidentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<Incident | null>(null);
   const [rateOpen, setRateOpen] = useState(false);
@@ -88,38 +88,41 @@ function IncidentDetailPage() {
     }
   };
 
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
+  const [rejectLoading, setRejectLoading] = useState(false);
+
   const confirmReject = () => {
-    modal.confirm({
-      title: "确认驳回？",
-      content: "请填写驳回原因：",
-      okText: "确认驳回",
-      cancelText: "取消",
-      okButtonProps: { danger: true },
-      modalRender: (node: any) => {
-        const ModalNode = node;
-        return ModalNode;
-      },
-    });
+    setRejectNote("");
+    setRejectOpen(true);
+  };
+
+  const doReject = async () => {
+    if (!rejectNote.trim()) {
+      message.warning("请填写驳回原因");
+      return;
+    }
+    setRejectLoading(true);
+    try {
+      await api.post(`/incidents/${id}/reject`, {
+        operator: "系统管理员",
+        note: rejectNote.trim(),
+      });
+      message.success("已驳回");
+      setRejectOpen(false);
+      const d = await api.get(`/incidents/${id}`);
+      setDetail(d.data);
+    } catch (e: any) {
+      message.error(e.response?.data?.error || "操作失败");
+    } finally {
+      setRejectLoading(false);
+    }
   };
 
   const closeIncident = async () => {
     try {
       await api.post(`/incidents/${id}/close`, { operator: "系统管理员" });
       message.success("已办结");
-      const d = await api.get(`/incidents/${id}`);
-      setDetail(d.data);
-    } catch (e: any) {
-      message.error(e.response?.data?.error || "操作失败");
-    }
-  };
-
-  const rejectIncident = async (note: string) => {
-    try {
-      await api.post(`/incidents/${id}/reject`, {
-        operator: "系统管理员",
-        note,
-      });
-      message.success("已驳回");
       const d = await api.get(`/incidents/${id}`);
       setDetail(d.data);
     } catch (e: any) {
@@ -603,6 +606,38 @@ function IncidentDetailPage() {
             />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title="确认驳回"
+        open={rejectOpen}
+        onCancel={() => setRejectOpen(false)}
+        footer={[
+          <Button key="cancel" onClick={() => setRejectOpen(false)}>
+            取消
+          </Button>,
+          <Button
+            key="ok"
+            type="primary"
+            danger
+            loading={rejectLoading}
+            onClick={doReject}
+          >
+            确认驳回
+          </Button>,
+        ]}
+      >
+        <div style={{ marginBottom: 12, color: "#6b7280" }}>
+          请填写驳回原因：
+        </div>
+        <TextArea
+          rows={4}
+          value={rejectNote}
+          onChange={(e) => setRejectNote(e.target.value)}
+          placeholder="请输入驳回原因"
+          maxLength={300}
+          showCount
+        />
       </Modal>
     </div>
   );
