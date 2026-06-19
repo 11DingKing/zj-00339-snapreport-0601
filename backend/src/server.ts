@@ -5,7 +5,14 @@ import fs from "fs";
 import multer from "multer";
 import { v4 as uuidv4 } from "uuid";
 import { run, get, all } from "./utils/dbHelpers";
-import { STATUS, Incident, StatusLog, Handler } from "./types";
+import {
+  STATUS,
+  PRIORITY,
+  HAZARD_TYPE_PRIORITY,
+  Incident,
+  StatusLog,
+  Handler,
+} from "./types";
 
 const app = express();
 const PORT = 3001;
@@ -113,9 +120,10 @@ app.post("/api/incidents", async (req, res) => {
     const id = uuidv4();
     const now = new Date().toISOString();
     const status = STATUS.PENDING_ASSIGN;
+    const priority = HAZARD_TYPE_PRIORITY[hazard_type] || PRIORITY.MEDIUM;
     await run(
-      `INSERT INTO incidents (id, title, description, hazard_type, area, location, latitude, longitude, reporter_name, reporter_phone, photos, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO incidents (id, title, description, hazard_type, area, location, latitude, longitude, reporter_name, reporter_phone, photos, status, priority, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         title,
@@ -129,6 +137,7 @@ app.post("/api/incidents", async (req, res) => {
         reporter_phone,
         photos,
         status,
+        priority,
         now,
         now,
       ],
@@ -662,6 +671,321 @@ app.get("/api/stats/response-time", async (req, res) => {
         Math.round(avg(rows.map((r) => r.total_hours)) * 100) / 100,
       detail: rows,
     });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/handlers/:id/todos", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      status,
+      page = "1",
+      pageSize = "20",
+      sort_by = "priority",
+    } = req.query as Record<string, string>;
+    const handler = await get<Handler>("SELECT * FROM handlers WHERE id = ?", [
+      id,
+    ]);
+    if (!handler) {
+      res.status(404).json({ error: "Handler not found" });
+      return;
+    }
+
+    let whereSql = "WHERE handler_id = ?";
+    const params: any[] = [id];
+
+    if (status) {
+      whereSql += " AND status = ?";
+      params.push(status);
+    }
+
+    let orderSql = "";
+    if (sort_by === "priority") {
+      orderSql =
+        "ORDER BY CASE priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 2 END, created_at DESC";
+    } else if (sort_by === "time_asc") {
+      orderSql = "ORDER BY created_at ASC";
+    } else {
+      orderSql = "ORDER BY created_at DESC";
+    }
+
+    const countSql = `SELECT COUNT(*) as count FROM incidents ${whereSql}`;
+    const totalRow = await get<{ count: number }>(countSql, params);
+    const total = totalRow?.count || 0;
+
+    const p = parseInt(page);
+    const ps = parseInt(pageSize);
+    const listSql = `SELECT * FROM incidents ${whereSql} ${orderSql} LIMIT ? OFFSET ?`;
+    const listParams = [...params, ps, (p - 1) * ps];
+    const list = await all<Incident>(listSql, listParams);
+
+    const processingCount = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'processing'",
+      [id],
+    );
+    const pendingVerifyCount = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'pending_verify'",
+      [id],
+    );
+    const closedCount = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'closed'",
+      [id],
+    );
+    const rejectedCount = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'rejected'",
+      [id],
+    );
+
+    res.json({
+      handler,
+      list,
+      total,
+      page: p,
+      pageSize: ps,
+      summary: {
+        processing_count: processingCount?.count || 0,
+        pending_verify_count: pendingVerifyCount?.count || 0,
+        closed_count: closedCount?.count || 0,
+        rejected_count: rejectedCount?.count || 0,
+        total_count: total,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/handlers/:id/performance", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const handler = await get<Handler>("SELECT * FROM handlers WHERE id = ?", [
+      id,
+    ]);
+    if (!handler) {
+      res.status(404).json({ error: "Handler not found" });
+      return;
+    }
+    const totalAssigned = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ?",
+      [id],
+    );
+    const totalClosed = await get<{ count: number }>(
+      "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'closed'",
+      [id],
+    );
+    const closedWithRating = await all<any>(
+      "SELECT rating FROM incidents WHERE handler_id = ? AND status = 'closed' AND rating IS NOT NULL",
+      [id],
+    );
+    const avgRating =
+      closedWithRating.length > 0
+        ? Math.round(
+            (closedWithRating.reduce((s: number, r: any) => s + r.rating, 0) /
+              closedWithRating.length) *
+              10,
+          ) / 10
+        : 0;
+
+    const ratingDistribution = await all<any>(
+      `SELECT rating, COUNT(*) as count
+       FROM incidents
+       WHERE handler_id = ? AND status = 'closed' AND rating IS NOT NULL
+       GROUP BY rating
+       ORDER BY rating DESC`,
+      [id],
+    );
+
+    const ON_TIME_HOURS = 48;
+    const onTimeRows = await all<any>(
+      `SELECT
+        id,
+        title,
+        hazard_type,
+        area,
+        closed_at,
+        assigned_at,
+        CASE
+          WHEN closed_at IS NOT NULL AND assigned_at IS NOT NULL
+          THEN (julianday(closed_at) - julianday(assigned_at)) * 24
+          ELSE NULL
+        END as process_hours
+       FROM incidents WHERE handler_id = ? AND status = 'closed' AND closed_at IS NOT NULL AND assigned_at IS NOT NULL
+       ORDER BY closed_at DESC`,
+      [id],
+    );
+    const validProcessHours = onTimeRows
+      .map((r: any) => r.process_hours)
+      .filter((h: number) => h != null && !isNaN(h));
+    const onTimeCount = validProcessHours.filter(
+      (h: number) => h <= ON_TIME_HOURS,
+    ).length;
+    const onTimeRate =
+      validProcessHours.length > 0
+        ? Math.round((onTimeCount / validProcessHours.length) * 100)
+        : 0;
+    const avgProcessHours =
+      validProcessHours.length > 0
+        ? Math.round(
+            (validProcessHours.reduce((a: number, b: number) => a + b, 0) /
+              validProcessHours.length) *
+              100,
+          ) / 100
+        : 0;
+
+    const minProcessHours =
+      validProcessHours.length > 0
+        ? Math.round(Math.min(...validProcessHours) * 100) / 100
+        : 0;
+    const maxProcessHours =
+      validProcessHours.length > 0
+        ? Math.round(Math.max(...validProcessHours) * 100) / 100
+        : 0;
+
+    const byHazardType = await all<any>(
+      `SELECT hazard_type,
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed,
+        AVG(CASE WHEN status = 'closed' AND rating IS NOT NULL THEN rating ELSE NULL END) as avg_rating
+       FROM incidents
+       WHERE handler_id = ?
+       GROUP BY hazard_type
+       ORDER BY total DESC`,
+      [id],
+    );
+
+    const byArea = await all<any>(
+      `SELECT area,
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed
+       FROM incidents
+       WHERE handler_id = ?
+       GROUP BY area
+       ORDER BY total DESC`,
+      [id],
+    );
+
+    const recentRatings = await all<any>(
+      `SELECT i.id, i.title, i.rating, i.rating_comment, i.closed_at, i.hazard_type, i.area
+       FROM incidents i
+       WHERE i.handler_id = ? AND i.status = 'closed' AND i.rating IS NOT NULL
+       ORDER BY i.closed_at DESC LIMIT 20`,
+      [id],
+    );
+
+    const thisMonthCount = await get<{ count: number }>(
+      `SELECT COUNT(*) as count FROM incidents
+       WHERE handler_id = ? AND status = 'closed'
+       AND closed_at >= datetime('now', 'start of month')`,
+      [id],
+    );
+
+    res.json({
+      handler,
+      total_assigned: totalAssigned?.count || 0,
+      total_closed: totalClosed?.count || 0,
+      this_month_closed: thisMonthCount?.count || 0,
+      close_rate:
+        (totalAssigned?.count || 0) > 0
+          ? Math.round(
+              ((totalClosed?.count || 0) / (totalAssigned?.count || 0)) * 100,
+            )
+          : 0,
+      avg_rating: avgRating,
+      rating_count: closedWithRating.length,
+      rating_distribution: ratingDistribution,
+      on_time_rate: onTimeRate,
+      on_time_count: onTimeCount,
+      on_time_total: validProcessHours.length,
+      on_time_threshold_hours: ON_TIME_HOURS,
+      avg_process_hours: avgProcessHours,
+      min_process_hours: minProcessHours,
+      max_process_hours: maxProcessHours,
+      process_time_detail: onTimeRows.slice(0, 20),
+      by_hazard_type: byHazardType,
+      by_area: byArea,
+      recent_ratings: recentRatings,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/stats/by-handler", async (req, res) => {
+  try {
+    const handlers = await all<Handler>(
+      "SELECT * FROM handlers ORDER BY created_at DESC",
+    );
+    const ON_TIME_HOURS = 48;
+    const results = [];
+    for (const h of handlers) {
+      const total = await get<{ count: number }>(
+        "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ?",
+        [h.id],
+      );
+      const closed = await get<{ count: number }>(
+        "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'closed'",
+        [h.id],
+      );
+      const processing = await get<{ count: number }>(
+        "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'processing'",
+        [h.id],
+      );
+      const pendingVerify = await get<{ count: number }>(
+        "SELECT COUNT(*) as count FROM incidents WHERE handler_id = ? AND status = 'pending_verify'",
+        [h.id],
+      );
+      const closedWithRating = await all<any>(
+        "SELECT rating FROM incidents WHERE handler_id = ? AND status = 'closed' AND rating IS NOT NULL",
+        [h.id],
+      );
+      const avgRating =
+        closedWithRating.length > 0
+          ? Math.round(
+              (closedWithRating.reduce((s: number, r: any) => s + r.rating, 0) /
+                closedWithRating.length) *
+                10,
+            ) / 10
+          : 0;
+      const onTimeRows = await all<any>(
+        `SELECT
+          CASE
+            WHEN closed_at IS NOT NULL AND assigned_at IS NOT NULL
+            THEN (julianday(closed_at) - julianday(assigned_at)) * 24
+            ELSE NULL
+          END as process_hours
+         FROM incidents WHERE handler_id = ? AND status = 'closed' AND closed_at IS NOT NULL AND assigned_at IS NOT NULL`,
+        [h.id],
+      );
+      const validProcessHours = onTimeRows
+        .map((r: any) => r.process_hours)
+        .filter((v: number) => v != null && !isNaN(v));
+      const onTimeCount = validProcessHours.filter(
+        (v: number) => v <= ON_TIME_HOURS,
+      ).length;
+      const onTimeRate =
+        validProcessHours.length > 0
+          ? Math.round((onTimeCount / validProcessHours.length) * 100)
+          : 0;
+      results.push({
+        id: h.id,
+        name: h.name,
+        department: h.department,
+        total: total?.count || 0,
+        closed: closed?.count || 0,
+        processing: processing?.count || 0,
+        pending_verify: pendingVerify?.count || 0,
+        close_rate:
+          (total?.count || 0) > 0
+            ? Math.round(((closed?.count || 0) / (total?.count || 0)) * 100)
+            : 0,
+        avg_rating: avgRating,
+        rating_count: closedWithRating.length,
+        on_time_rate: onTimeRate,
+      });
+    }
+    res.json(results);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

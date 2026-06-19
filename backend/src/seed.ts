@@ -1,6 +1,6 @@
 import { run, get, all } from "./utils/dbHelpers";
 import { v4 as uuidv4 } from "uuid";
-import { STATUS } from "./types";
+import { STATUS, HAZARD_TYPE_PRIORITY } from "./types";
 
 async function seed() {
   console.log("开始初始化示例数据...");
@@ -253,8 +253,8 @@ async function seed() {
     for (const inc of incidentsData) {
       const id = uuidv4();
       await run(
-        `INSERT INTO incidents (id, title, description, hazard_type, area, location, latitude, longitude, reporter_name, reporter_phone, photos, status, handler_id, handler_name, verify_result, rectification_photos, rectification_note, rating, rating_comment, created_at, updated_at, assigned_at, verified_at, closed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO incidents (id, title, description, hazard_type, area, location, latitude, longitude, reporter_name, reporter_phone, photos, status, priority, handler_id, handler_name, verify_result, rectification_photos, rectification_note, rating, rating_comment, created_at, updated_at, assigned_at, verified_at, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           inc.title,
@@ -268,6 +268,7 @@ async function seed() {
           inc.reporter_phone,
           inc.photos,
           inc.status,
+          HAZARD_TYPE_PRIORITY[inc.hazard_type] || "medium",
           inc.handler?.id || null,
           inc.handler?.name || null,
           inc.verify_result || null,

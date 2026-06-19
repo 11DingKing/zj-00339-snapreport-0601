@@ -25,6 +25,7 @@ db.exec(`
     reporter_name TEXT NOT NULL,
     reporter_phone TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending_assign',
+    priority TEXT NOT NULL DEFAULT 'medium',
     photos TEXT,
     handler_id TEXT,
     handler_name TEXT,
@@ -65,7 +66,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_incidents_area ON incidents(area);
   CREATE INDEX IF NOT EXISTS idx_incidents_hazard_type ON incidents(hazard_type);
   CREATE INDEX IF NOT EXISTS idx_incidents_reporter_phone ON incidents(reporter_phone);
+  CREATE INDEX IF NOT EXISTS idx_incidents_handler_id ON incidents(handler_id);
+  CREATE INDEX IF NOT EXISTS idx_incidents_priority ON incidents(priority);
   CREATE INDEX IF NOT EXISTS idx_status_logs_incident ON status_logs(incident_id);
 `);
+
+try {
+  db.exec(
+    `ALTER TABLE incidents ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`,
+  );
+} catch {}
 
 export default db;

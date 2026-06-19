@@ -19,6 +19,9 @@ import {
   EnvironmentOutlined,
   WarningOutlined,
   RocketOutlined,
+  UserOutlined,
+  StarOutlined,
+  FieldTimeOutlined,
 } from "@ant-design/icons";
 import type { TabsProps } from "antd";
 import api from "../../api/client";
@@ -33,6 +36,7 @@ function StatsPage() {
   const [byArea, setByArea] = useState<any[]>([]);
   const [byHazard, setByHazard] = useState<any[]>([]);
   const [response, setResponse] = useState<any>({});
+  const [byHandler, setByHandler] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -42,12 +46,14 @@ function StatsPage() {
       api.get("/stats/by-area"),
       api.get("/stats/by-hazard-type"),
       api.get("/stats/response-time"),
+      api.get("/stats/by-handler"),
     ])
-      .then(([o, a, h, r]) => {
+      .then(([o, a, h, r, bh]) => {
         setOverview(o.data);
         setByArea(a.data);
         setByHazard(h.data);
         setResponse(r.data);
+        setByHandler(bh.data);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -277,6 +283,102 @@ function StatsPage() {
     },
   ];
 
+  const handlerColumns = [
+    {
+      title: "处置人",
+      dataIndex: "name",
+      width: 140,
+      render: (v: string, r: any) => (
+        <Space>
+          <UserOutlined style={{ color: "#1677ff" }} />
+          <div>
+            <div style={{ fontWeight: 600 }}>{v}</div>
+            <div style={{ fontSize: 12, color: "#9ca3af" }}>{r.department}</div>
+          </div>
+        </Space>
+      ),
+    },
+    {
+      title: "分配总数",
+      dataIndex: "total",
+      width: 100,
+      render: (v: number) => <strong style={{ fontSize: 16 }}>{v}</strong>,
+    },
+    {
+      title: "处置中",
+      dataIndex: "processing",
+      width: 80,
+      render: (v: number) => <Tag color="blue">{v}</Tag>,
+    },
+    {
+      title: "待核实",
+      dataIndex: "pending_verify",
+      width: 80,
+      render: (v: number) => <Tag color="purple">{v}</Tag>,
+    },
+    {
+      title: "已办结",
+      dataIndex: "closed",
+      width: 80,
+      render: (v: number) => (
+        <span style={{ color: "#52c41a", fontWeight: 600 }}>{v}</span>
+      ),
+    },
+    {
+      title: "办结率",
+      dataIndex: "close_rate",
+      width: 160,
+      render: (v: number) => (
+        <Progress
+          percent={v}
+          size="small"
+          status={v >= 80 ? "success" : "active"}
+        />
+      ),
+    },
+    {
+      title: "平均满意度",
+      dataIndex: "avg_rating",
+      width: 140,
+      render: (v: number, r: any) => (
+        <Space>
+          <StarOutlined style={{ color: "#faad14" }} />
+          <span style={{ fontWeight: 600, color: "#faad14" }}>{v || "-"}</span>
+          {r.rating_count > 0 && (
+            <span style={{ fontSize: 12, color: "#9ca3af" }}>
+              ({r.rating_count}条)
+            </span>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: "按时处置率",
+      dataIndex: "on_time_rate",
+      width: 160,
+      render: (v: number) => (
+        <Space>
+          <FieldTimeOutlined style={{ color: "#13c2c2" }} />
+          <span
+            style={{
+              fontWeight: 600,
+              color: v >= 80 ? "#52c41a" : v >= 60 ? "#fa8c16" : "#ff4d4f",
+            }}
+          >
+            {v}%
+          </span>
+          <Progress
+            percent={v}
+            size="small"
+            style={{ width: 80 }}
+            strokeColor={v >= 80 ? "#52c41a" : v >= 60 ? "#fa8c16" : "#ff4d4f"}
+            showInfo={false}
+          />
+        </Space>
+      ),
+    },
+  ];
+
   const tabItems: TabsProps["items"] = [
     {
       key: "area",
@@ -366,6 +468,81 @@ function StatsPage() {
             }}
             locale={{ emptyText: <Empty description="暂无办结记录" /> }}
             scroll={{ x: 900 }}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "handler",
+      label: "👷 按处置人统计",
+      children: (
+        <div>
+          <div
+            style={{
+              marginBottom: 16,
+              padding: 16,
+              background: "linear-gradient(135deg, #f0f9ff 0%, #e6f7ff 100%)",
+              borderRadius: 10,
+            }}
+          >
+            <Row gutter={24}>
+              <Col xs={12} md={8}>
+                <Statistic
+                  title={<span style={{ color: "#6b7280" }}>处置人员数</span>}
+                  value={byHandler.length}
+                  suffix="人"
+                  valueStyle={{ color: "#1677ff" }}
+                  prefix={<UserOutlined />}
+                />
+              </Col>
+              <Col xs={12} md={8}>
+                <Statistic
+                  title={<span style={{ color: "#6b7280" }}>平均满意度</span>}
+                  value={
+                    byHandler.length > 0
+                      ? Math.round(
+                          (byHandler.reduce(
+                            (s: number, h: any) => s + (h.avg_rating || 0),
+                            0,
+                          ) /
+                            byHandler.filter((h: any) => h.avg_rating > 0)
+                              .length || 1) * 10,
+                        ) / 10
+                      : 0
+                  }
+                  suffix="星"
+                  valueStyle={{ color: "#faad14" }}
+                  prefix={<StarOutlined />}
+                />
+              </Col>
+              <Col xs={24} md={8}>
+                <Statistic
+                  title={<span style={{ color: "#6b7280" }}>平均按时率</span>}
+                  value={
+                    byHandler.length > 0
+                      ? Math.round(
+                          byHandler.reduce(
+                            (s: number, h: any) => s + h.on_time_rate,
+                            0,
+                          ) / byHandler.length,
+                        )
+                      : 0
+                  }
+                  suffix="%"
+                  valueStyle={{ color: "#13c2c2" }}
+                  prefix={<FieldTimeOutlined />}
+                />
+              </Col>
+            </Row>
+          </div>
+          <Table
+            columns={handlerColumns}
+            dataSource={byHandler}
+            rowKey="id"
+            loading={loading}
+            pagination={false}
+            locale={{ emptyText: <Empty description="暂无处置人员数据" /> }}
+            scroll={{ x: 940 }}
           />
         </div>
       ),

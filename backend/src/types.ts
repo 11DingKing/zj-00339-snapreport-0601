@@ -1,3 +1,29 @@
+export const PRIORITY = {
+  HIGH: "high",
+  MEDIUM: "medium",
+  LOW: "low",
+} as const;
+
+export const PRIORITY_LABEL: Record<string, string> = {
+  high: "紧急",
+  medium: "一般",
+  low: "低优先",
+};
+
+export const PRIORITY_COLOR: Record<string, string> = {
+  high: "red",
+  medium: "orange",
+  low: "default",
+};
+
+export const HAZARD_TYPE_PRIORITY: Record<string, string> = {
+  damage: "high",
+  blocked: "high",
+  water_pooling: "medium",
+  worn_marking: "low",
+  other: "low",
+};
+
 export const STATUS = {
   PENDING_ASSIGN: "pending_assign",
   PROCESSING: "processing",
@@ -56,6 +82,7 @@ export interface Incident {
   reporter_name: string;
   reporter_phone: string;
   status: StatusType | string;
+  priority: string;
   photos?: string;
   handler_id?: string;
   handler_name?: string;

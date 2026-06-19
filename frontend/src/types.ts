@@ -1,3 +1,15 @@
+export const PRIORITY_LABEL: Record<string, string> = {
+  high: "紧急",
+  medium: "一般",
+  low: "低优先",
+};
+
+export const PRIORITY_COLOR: Record<string, string> = {
+  high: "error",
+  medium: "warning",
+  low: "default",
+};
+
 export const STATUS_LABEL: Record<string, string> = {
   pending_assign: "待派单",
   processing: "处置中",
@@ -45,6 +57,7 @@ export interface Incident {
   reporter_name: string;
   reporter_phone: string;
   status: string;
+  priority: string;
   photos?: string;
   handler_id?: string;
   handler_name?: string;

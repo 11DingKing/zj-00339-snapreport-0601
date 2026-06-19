@@ -6,6 +6,7 @@ import IncidentDetailPage from "./pages/IncidentDetailPage";
 import DashboardPage from "./pages/admin/DashboardPage";
 import IncidentsPage from "./pages/admin/IncidentsPage";
 import StatsPage from "./pages/admin/StatsPage";
+import HandlerWorkbenchPage from "./pages/handler/HandlerWorkbenchPage";
 
 function App() {
   return (
@@ -24,6 +25,7 @@ function App() {
           <NavLink to="/my-reports">我的上报</NavLink>
           <NavLink to="/admin">工作台</NavLink>
           <NavLink to="/admin/incidents">隐患管理</NavLink>
+          <NavLink to="/handler/workbench">处置人工作台</NavLink>
           <NavLink to="/admin/stats">数据统计</NavLink>
         </nav>
       </header>
@@ -35,6 +37,7 @@ function App() {
           <Route path="/incident/:id" element={<IncidentDetailPage />} />
           <Route path="/admin" element={<DashboardPage />} />
           <Route path="/admin/incidents" element={<IncidentsPage />} />
+          <Route path="/handler/workbench" element={<HandlerWorkbenchPage />} />
           <Route path="/admin/stats" element={<StatsPage />} />
         </Routes>
       </main>
