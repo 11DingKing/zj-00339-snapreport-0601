@@ -10,12 +10,16 @@ import {
   Space,
   Image,
   App,
+  Tooltip,
+  Modal,
 } from "antd";
 import {
   SearchOutlined,
   PhoneOutlined,
   EyeOutlined,
   EnvironmentOutlined,
+  BellOutlined,
+  ExclamationCircleOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import api from "../api/client";
@@ -28,9 +32,18 @@ import {
 } from "../types";
 import { formatTime, parsePhotos } from "../utils";
 
+const PROMISE_HOURS = 72;
+
+function isOverdue(incident: Incident): boolean {
+  if (["closed", "rejected", "merged"].includes(incident.status)) return false;
+  const hours =
+    (Date.now() - new Date(incident.created_at).getTime()) / (1000 * 3600);
+  return hours >= PROMISE_HOURS;
+}
+
 function MyReportsPage() {
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [phone, setPhone] = useState(
     () => localStorage.getItem("report_phone") || "",
@@ -43,6 +56,7 @@ function MyReportsPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
+  const [urgingId, setUrgingId] = useState<string | null>(null);
 
   const doSearch = (p = 1, ph: string) => {
     if (!ph) return;
@@ -55,6 +69,59 @@ function MyReportsPage() {
         setPage(p);
       })
       .finally(() => setLoading(false));
+  };
+
+  const handleUrge = (record: Incident) => {
+    const overdue = isOverdue(record);
+    if (!overdue) {
+      const hoursLeft =
+        PROMISE_HOURS -
+        (Date.now() - new Date(record.created_at).getTime()) / (1000 * 3600);
+      message.warning(
+        `承诺处置时限为 ${PROMISE_HOURS} 小时，当前还剩 ${Math.ceil(
+          hoursLeft,
+        )} 小时，请耐心等待`,
+      );
+      return;
+    }
+    let urgeNote = "";
+    modal.confirm({
+      title: "确认催办？",
+      icon: <ExclamationCircleOutlined />,
+      content: (
+        <div>
+          <p>您即将对隐患「{record.title}」发起催办。</p>
+          <p style={{ fontSize: 13, color: "#6b7280" }}>
+            催办后，该隐患将在管理后台标记并优先排序。
+          </p>
+          <p style={{ marginBottom: 8 }}>补充说明（可选）：</p>
+          <Input.TextArea
+            rows={3}
+            placeholder="例如：此处老人小孩多，盼尽快处理"
+            maxLength={200}
+            showCount
+            onChange={(e) => (urgeNote = e.target.value)}
+          />
+        </div>
+      ),
+      okText: "确认催办",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setUrgingId(record.id);
+        try {
+          await api.post(`/incidents/${record.id}/urge`, {
+            reporter_phone: phone,
+            note: urgeNote,
+          });
+          message.success("催办已提交，后台将优先处理");
+          doSearch(page, phone);
+        } catch (e: any) {
+          message.error(e?.response?.data?.error || "催办失败，请稍后再试");
+        } finally {
+          setUrgingId(null);
+        }
+      },
+    });
   };
 
   useEffect(() => {
@@ -145,6 +212,7 @@ function MyReportsPage() {
       dataIndex: "title",
       render: (_: any, record: Incident) => {
         const photos = parsePhotos(record.photos);
+        const overdue = isOverdue(record);
         return (
           <Space align="start" size={12}>
             {photos[0] ? (
@@ -175,6 +243,16 @@ function MyReportsPage() {
             <div>
               <div style={{ fontWeight: 600, color: "#1f2937" }}>
                 {record.title}
+                {overdue && (
+                  <Tag color="red" style={{ marginLeft: 8 }}>
+                    已超时
+                  </Tag>
+                )}
+                {(record.urge_count || 0) > 0 && (
+                  <Tag color="orange" style={{ marginLeft: 4 }}>
+                    已催办 {record.urge_count} 次
+                  </Tag>
+                )}
               </div>
               <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4 }}>
                 <EnvironmentOutlined style={{ marginRight: 4 }} />
@@ -202,29 +280,85 @@ function MyReportsPage() {
     {
       title: "当前状态",
       dataIndex: "status",
-      width: 120,
-      render: (s: string) => (
-        <Tag color={STATUS_COLOR[s]}>{STATUS_LABEL[s]}</Tag>
-      ),
+      width: 140,
+      render: (s: string, record: Incident) => {
+        const overdue = isOverdue(record);
+        return (
+          <Space direction="vertical" size={4}>
+            <Tag color={overdue ? "red" : STATUS_COLOR[s]}>
+              {STATUS_LABEL[s]}
+            </Tag>
+            {overdue && (
+              <span style={{ fontSize: 11, color: "#ff4d4f" }}>
+                ⚠ 超过承诺时限
+              </span>
+            )}
+          </Space>
+        );
+      },
     },
     {
       title: "上报时间",
       dataIndex: "created_at",
       width: 160,
-      render: formatTime,
+      render: (t: string, record: Incident) => {
+        const overdue = isOverdue(record);
+        return (
+          <div>
+            <div>{formatTime(t)}</div>
+            {overdue && (
+              <div style={{ fontSize: 11, color: "#ff4d4f", marginTop: 2 }}>
+                超时{" "}
+                {Math.floor(
+                  (Date.now() - new Date(t).getTime()) / (1000 * 3600) -
+                    PROMISE_HOURS,
+                )}{" "}
+                小时
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       title: "操作",
-      width: 100,
-      render: (_: any, record: Incident) => (
-        <Button
-          type="link"
-          icon={<EyeOutlined />}
-          onClick={() => navigate(`/incident/${record.id}`)}
-        >
-          查看
-        </Button>
-      ),
+      width: 180,
+      render: (_: any, record: Incident) => {
+        const overdue = isOverdue(record);
+        const canUrge =
+          overdue && !["closed", "rejected", "merged"].includes(record.status);
+        return (
+          <Space size={0} wrap>
+            <Button
+              type="link"
+              icon={<EyeOutlined />}
+              onClick={() => navigate(`/incident/${record.id}`)}
+            >
+              查看
+            </Button>
+            {canUrge && (
+              <Tooltip
+                title={
+                  overdue
+                    ? "发起催办，后台优先处理"
+                    : `承诺时限${PROMISE_HOURS}小时内，请耐心等待`
+                }
+              >
+                <Button
+                  type="link"
+                  danger
+                  icon={<BellOutlined />}
+                  loading={urgingId === record.id}
+                  disabled={!overdue}
+                  onClick={() => handleUrge(record)}
+                >
+                  催办
+                </Button>
+              </Tooltip>
+            )}
+          </Space>
+        );
+      },
     },
   ];
 

@@ -12,7 +12,11 @@ import {
   Incident,
   StatusLog,
   Handler,
+  UrgeRecord,
 } from "./types";
+
+const PROMISE_HOURS = 72;
+const URGE_COOLDOWN_MINUTES = 30;
 
 const app = express();
 const PORT = 3001;
@@ -188,6 +192,7 @@ app.get("/api/incidents", async (req, res) => {
       reporter_phone,
       page = "1",
       pageSize = "20",
+      sort_by = "created_at",
     } = req.query as Record<string, string>;
     let sql = "SELECT * FROM incidents WHERE 1=1";
     const params: any[] = [];
@@ -211,7 +216,14 @@ app.get("/api/incidents", async (req, res) => {
       sql += " AND (title LIKE ? OR description LIKE ? OR location LIKE ?)";
       params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
     }
-    sql += " ORDER BY created_at DESC";
+    if (sort_by === "urge_count") {
+      sql += " ORDER BY urge_count DESC, created_at DESC";
+    } else if (sort_by === "priority_urge") {
+      sql +=
+        " ORDER BY urge_count DESC, CASE priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 2 END, created_at DESC";
+    } else {
+      sql += " ORDER BY created_at DESC";
+    }
     const totalSql = sql.replace("SELECT *", "SELECT COUNT(*) as count");
     const totalRow = await get<{ count: number }>(totalSql, params);
     const total = totalRow?.count || 0;
@@ -989,6 +1001,239 @@ app.get("/api/stats/by-handler", async (req, res) => {
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
+});
+
+app.post("/api/incidents/:id/urge", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reporter_phone, note } = req.body;
+    const now = new Date();
+    const nowStr = now.toISOString();
+
+    const incident = await get<Incident>(
+      "SELECT * FROM incidents WHERE id = ?",
+      [id],
+    );
+    if (!incident) {
+      res.status(404).json({ error: "隐患单不存在" });
+      return;
+    }
+
+    if (incident.reporter_phone !== reporter_phone) {
+      res.status(403).json({ error: "只能催办自己上报的隐患" });
+      return;
+    }
+
+    if (
+      incident.status === STATUS.CLOSED ||
+      incident.status === STATUS.REJECTED ||
+      incident.status === STATUS.MERGED
+    ) {
+      res.status(400).json({ error: "当前状态无法催办" });
+      return;
+    }
+
+    const hoursElapsed =
+      (now.getTime() - new Date(incident.created_at).getTime()) / (1000 * 3600);
+    if (hoursElapsed < PROMISE_HOURS) {
+      res.status(400).json({
+        error: `承诺处置时限为 ${PROMISE_HOURS} 小时，当前还剩 ${Math.ceil(
+          PROMISE_HOURS - hoursElapsed,
+        )} 小时，请耐心等待`,
+      });
+      return;
+    }
+
+    if (incident.last_urged_at) {
+      const minutesSince =
+        (now.getTime() - new Date(incident.last_urged_at).getTime()) /
+        (1000 * 60);
+      if (minutesSince < URGE_COOLDOWN_MINUTES) {
+        res.status(400).json({
+          error: `两次催办间隔不能少于 ${URGE_COOLDOWN_MINUTES} 分钟，请稍后再试`,
+        });
+        return;
+      }
+    }
+
+    await run(
+      "UPDATE incidents SET urge_count = urge_count + 1, last_urged_at = ?, updated_at = ? WHERE id = ?",
+      [nowStr, nowStr, id],
+    );
+    await run(
+      "INSERT INTO urge_records (incident_id, reporter_phone, note, created_at) VALUES (?, ?, ?, ?)",
+      [id, reporter_phone, note || null, nowStr],
+    );
+    await run(
+      "INSERT INTO status_logs (incident_id, from_status, to_status, operator, operator_role, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [
+        id,
+        incident.status,
+        incident.status,
+        incident.reporter_name,
+        "citizen",
+        `市民催办${note ? "：" + note : ""}`,
+        nowStr,
+      ],
+    );
+
+    const updated = await get<Incident>(
+      "SELECT * FROM incidents WHERE id = ?",
+      [id],
+    );
+    res.json(updated);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/incidents/:id/urges", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const records = await all<UrgeRecord>(
+      "SELECT * FROM urge_records WHERE incident_id = ? ORDER BY created_at DESC",
+      [id],
+    );
+    res.json(records);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/stats/heatmap", async (req, res) => {
+  try {
+    const { hazard_type } = req.query as Record<string, string>;
+    let whereSql = "WHERE status != 'rejected' AND status != 'merged'";
+    const params: any[] = [];
+    if (hazard_type) {
+      whereSql += " AND hazard_type = ?";
+      params.push(hazard_type);
+    }
+
+    const rows = await all<any>(
+      `
+      SELECT area,
+        hazard_type,
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed,
+        SUM(CASE WHEN status IN ('pending_assign','processing','pending_verify') THEN 1 ELSE 0 END) as active,
+        AVG(latitude) as avg_lat,
+        AVG(longitude) as avg_lng
+      FROM incidents
+      ${whereSql}
+      GROUP BY area, hazard_type
+      ORDER BY total DESC
+    `,
+      params,
+    );
+
+    const areaRows = await all<any>(
+      `
+      SELECT area,
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed,
+        SUM(CASE WHEN status IN ('pending_assign','processing','pending_verify') THEN 1 ELSE 0 END) as active,
+        AVG(latitude) as avg_lat,
+        AVG(longitude) as avg_lng
+      FROM incidents
+      ${whereSql}
+      GROUP BY area
+      ORDER BY total DESC
+    `,
+      params,
+    );
+
+    res.json({
+      by_area_and_type: rows.map((r) => ({
+        ...r,
+        close_rate: r.total > 0 ? Math.round((r.closed / r.total) * 100) : 0,
+      })),
+      by_area: areaRows.map((r) => ({
+        ...r,
+        close_rate: r.total > 0 ? Math.round((r.closed / r.total) * 100) : 0,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/stats/area/:area/detail", async (req, res) => {
+  try {
+    const { area } = req.params;
+    const { hazard_type, status } = req.query as Record<string, string>;
+    let whereSql = "WHERE area = ?";
+    const params: any[] = [area];
+    if (hazard_type) {
+      whereSql += " AND hazard_type = ?";
+      params.push(hazard_type);
+    }
+    if (status && status !== "all") {
+      whereSql += " AND status = ?";
+      params.push(status);
+    }
+
+    const typeStats = await all<any>(
+      `
+      SELECT hazard_type,
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed,
+        SUM(CASE WHEN status IN ('pending_assign','processing','pending_verify') THEN 1 ELSE 0 END) as active
+      FROM incidents
+      ${whereSql}
+      GROUP BY hazard_type
+      ORDER BY total DESC
+    `,
+      params,
+    );
+
+    const listSql = `SELECT * FROM incidents ${whereSql} ORDER BY urge_count DESC, created_at DESC LIMIT 200`;
+    const list = await all<Incident>(listSql, params);
+
+    const summary = await get<any>(
+      `
+      SELECT
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'pending_assign' THEN 1 ELSE 0 END) as pending_assign,
+        SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing,
+        SUM(CASE WHEN status = 'pending_verify' THEN 1 ELSE 0 END) as pending_verify,
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closed,
+        SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
+      FROM incidents
+      WHERE area = ?
+    `,
+      [area],
+    );
+
+    res.json({
+      summary: {
+        total: summary?.total || 0,
+        pending_assign: summary?.pending_assign || 0,
+        processing: summary?.processing || 0,
+        pending_verify: summary?.pending_verify || 0,
+        closed: summary?.closed || 0,
+        rejected: summary?.rejected || 0,
+        close_rate:
+          summary?.total > 0
+            ? Math.round(((summary?.closed || 0) / summary.total) * 100)
+            : 0,
+      },
+      by_type: typeStats.map((r) => ({
+        ...r,
+        close_rate: r.total > 0 ? Math.round((r.closed / r.total) * 100) : 0,
+      })),
+      list,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/promise/hours", (_req, res) => {
+  res.json({
+    promise_hours: PROMISE_HOURS,
+    urge_cooldown_minutes: URGE_COOLDOWN_MINUTES,
+  });
 });
 
 app.listen(PORT, () => {

@@ -34,6 +34,8 @@ import {
   EnvironmentOutlined,
   ExclamationCircleOutlined,
   ReloadOutlined,
+  BellOutlined,
+  DownOutlined,
 } from "@ant-design/icons";
 import type { TabsProps } from "antd";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -68,6 +70,7 @@ function IncidentsPage() {
     area: "",
     hazard_type: "",
   });
+  const [sortBy, setSortBy] = useState<string>("created_at");
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [loading, setLoading] = useState(false);
@@ -104,7 +107,7 @@ function IncidentsPage() {
 
   const fetchData = () => {
     setLoading(true);
-    const params: any = { page, pageSize, ...filters };
+    const params: any = { page, pageSize, ...filters, sort_by: sortBy };
     if (status && status !== "all") params.status = status;
     api
       .get("/incidents", { params })
@@ -117,10 +120,10 @@ function IncidentsPage() {
 
   useEffect(() => {
     fetchData();
-  }, [page, status, filters]);
+  }, [page, status, filters, sortBy]);
   useEffect(() => {
     setPage(1);
-  }, [status, filters]);
+  }, [status, filters, sortBy]);
 
   const openDetail = async (id: string) => {
     setDrawerLoading(true);
@@ -303,9 +306,23 @@ function IncidentsPage() {
                 onClick={() => openDetail(r.id)}
               >
                 {r.title}
+                {(r.urge_count || 0) > 0 && (
+                  <Tag
+                    color="red"
+                    icon={<BellOutlined />}
+                    style={{ marginLeft: 8 }}
+                  >
+                    催办 {r.urge_count}
+                  </Tag>
+                )}
               </div>
               <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
                 <EnvironmentOutlined /> {r.location}
+                {r.last_urged_at && (
+                  <span style={{ marginLeft: 12, color: "#ff4d4f" }}>
+                    最近催办：{formatTime(r.last_urged_at)}
+                  </span>
+                )}
               </div>
             </div>
           </Space>
@@ -559,6 +576,16 @@ function IncidentsPage() {
             </Col>
             <Col>
               <Space>
+                <Select
+                  value={sortBy}
+                  onChange={setSortBy}
+                  style={{ width: 180 }}
+                  suffixIcon={<DownOutlined />}
+                >
+                  <Option value="created_at">按上报时间倒序</Option>
+                  <Option value="urge_count">按催办次数优先</Option>
+                  <Option value="priority_urge">优先级+催办优先</Option>
+                </Select>
                 <Tooltip title="刷新数据">
                   <Button icon={<ReloadOutlined />} onClick={fetchData}>
                     刷新

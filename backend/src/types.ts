@@ -92,11 +92,21 @@ export interface Incident {
   rating?: number;
   rating_comment?: string;
   merged_into?: string;
+  urge_count: number;
+  last_urged_at?: string;
   created_at: string;
   updated_at: string;
   assigned_at?: string;
   verified_at?: string;
   closed_at?: string;
+}
+
+export interface UrgeRecord {
+  id?: number;
+  incident_id: string;
+  reporter_phone: string;
+  note?: string;
+  created_at: string;
 }
 
 export interface StatusLog {

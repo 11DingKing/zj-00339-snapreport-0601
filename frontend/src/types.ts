@@ -67,12 +67,53 @@ export interface Incident {
   rating?: number;
   rating_comment?: string;
   merged_into?: string;
+  urge_count: number;
+  last_urged_at?: string;
   created_at: string;
   updated_at: string;
   assigned_at?: string;
   verified_at?: string;
   closed_at?: string;
   logs?: StatusLog[];
+}
+
+export interface UrgeRecord {
+  id?: number;
+  incident_id: string;
+  reporter_phone: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface HeatmapPoint {
+  area: string;
+  hazard_type?: string;
+  total: number;
+  closed: number;
+  active: number;
+  close_rate: number;
+  avg_lat?: number;
+  avg_lng?: number;
+}
+
+export interface AreaDetail {
+  summary: {
+    total: number;
+    pending_assign: number;
+    processing: number;
+    pending_verify: number;
+    closed: number;
+    rejected: number;
+    close_rate: number;
+  };
+  by_type: Array<{
+    hazard_type: string;
+    total: number;
+    closed: number;
+    active: number;
+    close_rate: number;
+  }>;
+  list: Incident[];
 }
 
 export interface StatusLog {

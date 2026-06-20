@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import type { Database as DatabaseType } from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 
@@ -8,7 +9,7 @@ if (!fs.existsSync(dbDir)) {
 }
 
 const dbPath = path.join(dbDir, "snapreport.db");
-const db = new Database(dbPath);
+const db: DatabaseType = new Database(dbPath);
 
 db.pragma("journal_mode = WAL");
 
@@ -35,6 +36,8 @@ db.exec(`
     rating INTEGER,
     rating_comment TEXT,
     merged_into TEXT,
+    urge_count INTEGER NOT NULL DEFAULT 0,
+    last_urged_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     assigned_at TEXT,
@@ -62,19 +65,37 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS urge_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id TEXT NOT NULL,
+    reporter_phone TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status);
   CREATE INDEX IF NOT EXISTS idx_incidents_area ON incidents(area);
   CREATE INDEX IF NOT EXISTS idx_incidents_hazard_type ON incidents(hazard_type);
   CREATE INDEX IF NOT EXISTS idx_incidents_reporter_phone ON incidents(reporter_phone);
   CREATE INDEX IF NOT EXISTS idx_incidents_handler_id ON incidents(handler_id);
   CREATE INDEX IF NOT EXISTS idx_incidents_priority ON incidents(priority);
+  CREATE INDEX IF NOT EXISTS idx_incidents_urge_count ON incidents(urge_count);
   CREATE INDEX IF NOT EXISTS idx_status_logs_incident ON status_logs(incident_id);
+  CREATE INDEX IF NOT EXISTS idx_urge_records_incident ON urge_records(incident_id);
 `);
 
 try {
   db.exec(
     `ALTER TABLE incidents ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`,
   );
+} catch {}
+try {
+  db.exec(
+    `ALTER TABLE incidents ADD COLUMN urge_count INTEGER NOT NULL DEFAULT 0`,
+  );
+} catch {}
+try {
+  db.exec(`ALTER TABLE incidents ADD COLUMN last_urged_at TEXT`);
 } catch {}
 
 export default db;
