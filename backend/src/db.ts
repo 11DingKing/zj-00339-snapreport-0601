@@ -3,17 +3,7 @@ import type { Database as DatabaseType } from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 
-const dbDir = path.join(__dirname, "..");
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
-}
-
-const dbPath = path.join(dbDir, "snapreport.db");
-const db: DatabaseType = new Database(dbPath);
-
-db.pragma("journal_mode = WAL");
-
-db.exec(`
+const TABLES_DEF_SQL = `
   CREATE TABLE IF NOT EXISTS incidents (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -72,7 +62,9 @@ db.exec(`
     note TEXT,
     created_at TEXT NOT NULL
   );
+`;
 
+const INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status);
   CREATE INDEX IF NOT EXISTS idx_incidents_area ON incidents(area);
   CREATE INDEX IF NOT EXISTS idx_incidents_hazard_type ON incidents(hazard_type);
@@ -82,20 +74,59 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_incidents_urge_count ON incidents(urge_count);
   CREATE INDEX IF NOT EXISTS idx_status_logs_incident ON status_logs(incident_id);
   CREATE INDEX IF NOT EXISTS idx_urge_records_incident ON urge_records(incident_id);
-`);
+`;
 
-try {
-  db.exec(
-    `ALTER TABLE incidents ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`,
-  );
-} catch {}
-try {
-  db.exec(
-    `ALTER TABLE incidents ADD COLUMN urge_count INTEGER NOT NULL DEFAULT 0`,
-  );
-} catch {}
-try {
-  db.exec(`ALTER TABLE incidents ADD COLUMN last_urged_at TEXT`);
-} catch {}
+function applyMigrations(db: DatabaseType) {
+  try {
+    db.exec(
+      `ALTER TABLE incidents ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`,
+    );
+  } catch {}
+  try {
+    db.exec(
+      `ALTER TABLE incidents ADD COLUMN urge_count INTEGER NOT NULL DEFAULT 0`,
+    );
+  } catch {}
+  try {
+    db.exec(`ALTER TABLE incidents ADD COLUMN last_urged_at TEXT`);
+  } catch {}
+}
 
-export default db;
+export function createDatabase(customPath?: string): DatabaseType {
+  let dbPath: string;
+  if (customPath) {
+    dbPath = customPath;
+  } else if (process.env.SNAPREPORT_DB_PATH) {
+    dbPath = process.env.SNAPREPORT_DB_PATH;
+  } else {
+    const dbDir = path.join(__dirname, "..");
+    if (!fs.existsSync(dbDir)) {
+      fs.mkdirSync(dbDir, { recursive: true });
+    }
+    dbPath = path.join(dbDir, "snapreport.db");
+  }
+
+  const resolvedDir = path.dirname(dbPath);
+  if (!fs.existsSync(resolvedDir)) {
+    fs.mkdirSync(resolvedDir, { recursive: true });
+  }
+
+  const db: DatabaseType = new Database(dbPath);
+  db.pragma("journal_mode = WAL");
+  db.exec(TABLES_DEF_SQL);
+  applyMigrations(db);
+  db.exec(INDEXES_SQL);
+
+  return db;
+}
+
+let defaultDb: DatabaseType | null = null;
+
+function getDefaultDb(): DatabaseType {
+  if (!defaultDb) {
+    defaultDb = createDatabase();
+  }
+  return defaultDb;
+}
+
+export default getDefaultDb();
